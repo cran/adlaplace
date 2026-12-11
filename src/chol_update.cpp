@@ -1,5 +1,4 @@
 #include "adlaplace/chol_update.hpp"
-#include "adlaplace/chol_update_impl.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -89,62 +88,83 @@ void linv_update(
 	}
 	Linv_x.assign(Linv_i.size(), 0.0);
 
-	std::vector<double> linv_col(n, 0.0);
+	// Pattern-restricted sparse forward substitution for L x = e_j.
+	// Scatter only into rows present in Linv(:,j) so values match the old
+	// dense-k / linear-scan fill (and Matrix::solve on the symbolic pattern).
+	std::vector<double> x(n, 0.0);
+	std::vector<unsigned> stamp(n, 0);
+	unsigned epoch = 0;
 
 	for (std::size_t j = 0; j < n; ++j) {
-		std::fill(linv_col.begin(), linv_col.end(), 0.0);
-		for (std::size_t pos = static_cast<std::size_t>(Linv_p[j]);
-		     pos < static_cast<std::size_t>(Linv_p[j + 1]);
-		     ++pos) {
-			const std::size_t i = static_cast<std::size_t>(Linv_i[pos]);
-			if (i == j) {
-				linv_col[i] = 1.0;
-				Linv_x[pos] = 1.0;
+		++epoch;
+		if (epoch == 0) {
+			std::fill(stamp.begin(), stamp.end(), 0);
+			epoch = 1;
+		}
+
+		x[j] = 1.0;
+		int prev = -1;
+		const std::size_t col_begin = static_cast<std::size_t>(Linv_p[j]);
+		const std::size_t col_end = static_cast<std::size_t>(Linv_p[j + 1]);
+		for (std::size_t pos = col_begin; pos < col_end; ++pos) {
+			const int i = Linv_i[pos];
+			if (i <= prev) {
+				Rcpp::stop("linv_update: Linv column not strictly increasing");
+			}
+			stamp[static_cast<std::size_t>(i)] = epoch;
+			prev = i;
+		}
+
+		for (std::size_t pos = col_begin; pos < col_end; ++pos) {
+			const std::size_t k = static_cast<std::size_t>(Linv_i[pos]);
+			if (k < j) {
+				continue;
+			}
+			const double xk = x[k];
+			if (xk == 0.0) {
+				continue;
+			}
+			for (std::size_t lpos = static_cast<std::size_t>(L_p[k]);
+			     lpos < static_cast<std::size_t>(L_p[k + 1]);
+			     ++lpos) {
+				const std::size_t i = static_cast<std::size_t>(L_i[lpos]);
+				if (i <= k) {
+					continue;
+				}
+				if (stamp[i] == epoch) {
+					x[i] -= L_x[lpos] * xk;
+				}
 			}
 		}
 
-		for (std::size_t pos = static_cast<std::size_t>(Linv_p[j]);
-		     pos < static_cast<std::size_t>(Linv_p[j + 1]);
-		     ++pos) {
-			const std::size_t i = static_cast<std::size_t>(Linv_i[pos]);
-			if (i <= j) {
-				continue;
+		bool cleared_j = false;
+		for (std::size_t pos = col_begin; pos < col_end; ++pos) {
+			const std::size_t row = static_cast<std::size_t>(Linv_i[pos]);
+			Linv_x[pos] = x[row];
+			x[row] = 0.0;
+			if (row == j) {
+				cleared_j = true;
 			}
-
-			double sum = 0.0;
-			for (std::size_t k = j; k < i; ++k) {
-				double l_ik = 0.0;
-				for (std::size_t lpos = static_cast<std::size_t>(L_p[k]);
-				     lpos < static_cast<std::size_t>(L_p[k + 1]);
-				     ++lpos) {
-					if (static_cast<std::size_t>(L_i[lpos]) == i) {
-						l_ik = L_x[lpos];
-						break;
-					}
-				}
-				if (l_ik != 0.0) {
-					sum += l_ik * linv_col[k];
-				}
-			}
-			Linv_x[pos] = -sum;
-			linv_col[i] = Linv_x[pos];
+		}
+		if (!cleared_j) {
+			x[j] = 0.0;
 		}
 	}
 }
 
-double csc_entry(
+double csc_entry_sorted(
 	const std::size_t row,
 	const std::size_t col,
 	const std::vector<int>& p,
 	const std::vector<int>& i,
 	const std::vector<double>& x)
 {
-	for (std::size_t pos = static_cast<std::size_t>(p[col]);
-	     pos < static_cast<std::size_t>(p[col + 1]);
-	     ++pos) {
-		if (static_cast<std::size_t>(i[pos]) == row) {
-			return x[pos];
-		}
+	// Matrix CSC columns are strictly increasing; linv_update also stops if not.
+	const auto begin = i.begin() + p[col];
+	const auto end = i.begin() + p[col + 1];
+	const auto it = std::lower_bound(begin, end, static_cast<int>(row));
+	if (it != end && static_cast<std::size_t>(*it) == row) {
+		return x[static_cast<std::size_t>(it - i.begin())];
 	}
 	return 0.0;
 }
@@ -182,13 +202,14 @@ void half_h_inv_update(
 	}
 
 	for (std::size_t col = 0; col < n; ++col) {
+		const double scale = 1.0 / std::sqrt(d[col]);
 		for (std::size_t pos = static_cast<std::size_t>(half_H_inv_p[col]);
 		     pos < static_cast<std::size_t>(half_H_inv_p[col + 1]);
 		     ++pos) {
 			const std::size_t row = static_cast<std::size_t>(half_H_inv_i[pos]);
 			const std::size_t perm_row = static_cast<std::size_t>(perm_inv[row]);
-			const double scale = std::pow(d[col], -0.5);
-			half_H_inv_x[pos] = csc_entry(col, perm_row, Linv_p, Linv_i, Linv_x) * scale;
+			half_H_inv_x[pos] =
+				csc_entry_sorted(col, perm_row, Linv_p, Linv_i, Linv_x) * scale;
 		}
 	}
 }

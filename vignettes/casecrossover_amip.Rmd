@@ -42,6 +42,19 @@ if (file.exists("vignette_full.R")) {
 fit_num_shards <- if (vignette_full) 200L else 8L
 fit_maxit <- if (vignette_full) 200L else 15L
 have_mass <- requireNamespace("MASS", quietly = TRUE)
+
+# adlaplace() returns a fit object with details$error set (and gamma/hessian
+# missing) when the outer optimizer fails, rather than throwing. Knitting
+# then continues and only fails later at a downstream call (e.g. sim_random)
+# with a misleading message. Stop here with the real error instead.
+stop_if_fit_error <- function(fit, label = deparse(substitute(fit))) {
+  err <- fit$details$error
+  if (!is.null(err) && nzchar(err)) {
+    stop(sprintf("adlaplace fit %s failed: %s", label, err), call. = FALSE)
+  }
+  invisible(fit)
+}
+
 knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
 ```
 
@@ -95,6 +108,7 @@ fit <- adlaplace(
   verbose = FALSE,
   hessian = FALSE
 )
+stop_if_fit_error(fit)
 md <- fit$model_data
 n_strata <- n_obs_units(fit)
 fit$par_info[, c("label", "mle", "mle_internal")]
@@ -274,9 +288,18 @@ if (!length(drop_idx)) {
   fit_drop <- adlaplace(
     formula = cc_formula,
     data = london_drop,
+    # Warm-start both the outer optimizer (start) and the inner random
+    # effects (config$gamma) from the full-data MLE.  On reduced data the
+    # default starting point (outer init values, gamma = 0) can give a
+    # non-finite log-density (trustOptim CG-base.h "Function value at
+    # starting point is not finite"), which on Linux/macOS-oldrel aborts
+    # the refit.  The full-data MLE is a consistent, finite starting point
+    # for the reduced-data model.
+    start = as.numeric(fit$par_info$mle_internal),
     config = list(
       num_threads = vignette_num_threads,
-      num_shards = fit_num_shards
+      num_shards = fit_num_shards,
+      gamma = fit$gamma
     ),
     control = list(
       maxit = fit_maxit,
@@ -286,6 +309,7 @@ if (!length(drop_idx)) {
     verbose = FALSE,
     hessian = FALSE
   )
+  stop_if_fit_error(fit_drop)
   phi_refit <- sum(a * fit_drop$gamma[names(a)])
   fit_drop$par_info[, c("label", "mle", "mle_internal")]
 }
@@ -385,6 +409,7 @@ fit_bac <- adlaplace(
   verbose = FALSE,
   hessian = FALSE
 )
+stop_if_fit_error(fit_bac)
 md_bac <- fit_bac$model_data
 n_obs_bac <- n_obs_units(fit_bac)
 gamma_lab_bac <- md_bac$term_data$info$gamma$gamma_label
@@ -502,9 +527,12 @@ if (!length(drop_idx_bac)) {
   fit_bac_drop <- adlaplace(
     formula = bac_formula,
     data = bacteria_drop,
+    # Warm-start both outer and inner from the full-data MLE; see refit-drop.
+    start = as.numeric(fit_bac$par_info$mle_internal),
     config = list(
       num_threads = vignette_num_threads,
-      num_shards = bac_shards
+      num_shards = bac_shards,
+      gamma = fit_bac$gamma
     ),
     control = list(
       maxit = bac_maxit,
@@ -514,6 +542,7 @@ if (!length(drop_idx_bac)) {
     verbose = FALSE,
     hessian = FALSE
   )
+  stop_if_fit_error(fit_bac_drop)
   phi_refit_bac <- unname(fit_bac_drop$gamma[[drug_lab]])
   fit_bac_drop$par_info[, c("label", "mle", "mle_internal")]
 }

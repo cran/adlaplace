@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include "adlaplace/chol_update_impl.hpp"
+#include "adlaplace/chol_update.hpp"
 
 namespace adlaplace {
 namespace chol {

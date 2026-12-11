@@ -2,6 +2,7 @@
 #include "adlaplace/ompad.hpp"
 #include "adlaplace/runtime.hpp"
 #include "adlaplace/ad_pack_registry.hpp"
+#include "adlaplace/parallel_build.hpp"
 
 #include <Rcpp.h>
 #include <cppad/cppad.hpp>
@@ -19,15 +20,17 @@ namespace {
 
 std::size_t cppad_team_num_threads = 1;
 
-// High-water mark of cppad_team_num_threads across the process lifetime.
-// cppad_parallel_teardown() flushes thread_alloc free-lists for every thread
-// that ever participated in a parallel team, not just the current team size.
-// Rationale: when a caller does setup(4) -> teardown -> setup(2), the guard
-// inside setup(2) fires teardown while cppad_team_num_threads is already 1
-// (reset by the prior teardown). Without this mark, the 4-thread free-lists
-// would never be flushed and the next team would inherit stale per-thread
-// allocator state, which on Windows libomp aborts the process.
-std::size_t max_team_num_threads = 1;
+// Process-wide high-water mark of parallel team sizes now lives in
+// adlaplace/parallel_build.hpp (adlaplace_parallel_build::
+// high_water_threads()) so that the eval-side latch here and the parallel
+// tape-build guard share ONE mark inside this DSO. cppad_parallel_teardown
+// flushes thread_alloc free-lists for every thread that ever participated
+// in a parallel team, not just the current team size. Rationale: when a
+// caller does setup(4) -> teardown -> setup(2), the guard inside setup(2)
+// fires teardown while cppad_team_num_threads is already 1 (reset by the
+// prior teardown). Without the mark, the 4-thread free-lists would never be
+// flushed and the next team would inherit stale per-thread allocator
+// state, which on Windows libomp aborts the process.
 
 // Live ad_pack handles created by this DSO (adlaplace.so). Used by
 // cppad_parallel_teardown to clear stale per-shard owner_thread assignments
@@ -117,12 +120,6 @@ void debug_teardown_flush(std::size_t) {}
 void debug_teardown_restored() {}
 #endif
 
-bool clamp_team_threads_enabled() {
-  const char *env = std::getenv("ADLAPLACE_CLAMP_TEAM_THREADS");
-  // Default on. Escape hatch: ADLAPLACE_CLAMP_TEAM_THREADS=0.
-  return !(env != nullptr && env[0] == '0' && env[1] == '\0');
-}
-
 } // namespace
 
 std::size_t adlaplace_latch_parallel_threads(std::size_t requested) {
@@ -131,23 +128,15 @@ std::size_t adlaplace_latch_parallel_threads(std::size_t requested) {
 #ifndef _OPENMP
   return 1;
 #else
-  // Serial (1) is the normal CppadParallelScope teardown / dens path and must
-  // not latch or clamp. Only parallel requests (>1) raise / obey the mark.
-  if (requested == 1)
-    return 1;
-
-  if (requested > max_team_num_threads)
-    max_team_num_threads = requested;
-
-  // Clamp-up only on Windows: decreasing the OpenMP/CppAD team size within one
-  // R process aborts there (matrix: A4->B2 = 127, A4->B4 = 0). Other platforms
-  // still track the high-water mark for teardown flush, but honor the request
-  // so tests / users can change thread counts in-process.
-#if defined(_WIN32)
-  if (clamp_team_threads_enabled() && max_team_num_threads > requested)
-    return max_team_num_threads;
-#endif
-  return requested;
+  // Delegate to the shared latch in adlaplace/parallel_build.hpp: serial (1)
+  // is the normal CppadParallelScope teardown / dens path and never latches
+  // or clamps; parallel requests (>1) raise the process high-water mark; on
+  // Windows smaller requests are clamped back up to the mark because
+  // decreasing the OpenMP/CppAD team size within one R process aborts there
+  // (matrix: A4->B2 = 127, A4->B4 = 0). The mark is shared with the parallel
+  // tape-build guard compiled into this DSO (build_ad_fun_obs), so neither
+  // builds nor evals can shrink the team below the process high-water mark.
+  return adlaplace_parallel_build::latch_num_threads(requested);
 #endif
 }
 
@@ -217,9 +206,6 @@ void cppad_parallel_setup(std::size_t num_threads) {
   }
 
   cppad_team_num_threads = num_threads;
-  if (num_threads > max_team_num_threads) {
-    max_team_num_threads = num_threads;
-  }
   set_num_threads_wrapper(num_threads);
 
   if (num_threads == 1) {
@@ -274,8 +260,9 @@ void cppad_parallel_teardown() {
   // current cppad_team_num_threads may already be 1 (e.g. when teardown is
   // re-entered via the guard inside cppad_parallel_setup), in which case the
   // old code skipped the flush entirely and left stale per-thread allocator
-  // state behind. max_team_num_threads remembers the high-water mark.
-  const std::size_t n_flush = max_team_num_threads;
+  // state behind. The shared mark in adlaplace/parallel_build.hpp remembers
+  // the high-water mark (raised by builds and evals alike).
+  const std::size_t n_flush = adlaplace_parallel_build::high_water_threads();
   if (n_flush > 1) {
     debug_teardown_flush(n_flush);
     set_num_threads_wrapper(n_flush);

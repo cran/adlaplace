@@ -169,6 +169,19 @@ outer_laplace_bad <- function(result, n_par) {
   !is.finite(nll) || length(d_neg) != n_par || any(!is.finite(d_neg))
 }
 
+# Trust-region collapse and an iteration cap both return a finite objective
+# that is not the inner mode. L-BFGS then follows a noisy profile.
+inner_not_success <- function(result) {
+  if (inherits(result, "error")) {
+    return(TRUE)
+  }
+  status <- result[["inner_opt"]][["status"]]
+  if (is.null(status) || !length(status)) {
+    return(FALSE)
+  }
+  !identical(as.character(status[[1L]]), "Success")
+}
+
 #' Combined outer Laplace evaluation with per-\code{x} cache
 #'
 #' Calls \code{inner_opt(..., deriv = TRUE, return_hessians = FALSE)} so the
@@ -237,9 +250,9 @@ warn_if_inner_status <- function(result) {
     )
   }
   result <- call_inner(cache$gamma)
-  # A warm start can sit where the inner Hessian is unusable. One cold start
-  # recovers the mode; do not feed L-BFGS a fake objective at that point.
-  if (outer_laplace_bad(result, length(x_num)) &&
+  # A warm start can sit where the inner Hessian is unusable, or the trust
+  # region can collapse before the mode. One cold start recovers it.
+  if ((outer_laplace_bad(result, length(x_num)) || inner_not_success(result)) &&
     any(cache$gamma != 0)) {
     if (inherits(result, "error")) {
       warning(
@@ -247,23 +260,50 @@ warn_if_inner_status <- function(result) {
         "); retrying from gamma = 0",
         call. = FALSE
       )
-    } else {
+    } else if (outer_laplace_bad(result, length(x_num))) {
       warning(
         "Laplace objective was not finite; retrying from gamma = 0",
+        call. = FALSE
+      )
+    } else {
+      warning(
+        "inner solve did not report success; retrying from gamma = 0",
         call. = FALSE
       )
     }
     result <- call_inner(rep(0, num_gamma))
   }
   if (outer_laplace_bad(result, length(x_num))) {
-    stop(
-      if (inherits(result, "error")) {
-        conditionMessage(result)
-      } else {
-        "Laplace objective was not finite"
-      },
-      call. = FALSE
-    )
+    # A later trial step (or optimHess probe) can land where the joint density
+    # is non-finite even after a successful evaluation. Aborting with stop()
+    # kills the whole outer optim and leaves the fit without chol_inner.
+    # Once we have at least one finite evaluation, return a large finite
+    # penalty so L-BFGS-B rejects the step and keeps the last good point.
+    had_finite <- isTRUE(is.finite(cache$neg_log_lik)) ||
+      (!is.null(cache$fg_evals) && isTRUE(cache$fg_evals > 0L))
+    err_msg <- if (inherits(result, "error")) {
+      conditionMessage(result)
+    } else {
+      "Laplace objective was not finite"
+    }
+    if (had_finite) {
+      warning(
+        "inner Laplace evaluation failed at a trial outer point (",
+        err_msg, "); returning a large finite penalty",
+        call. = FALSE
+      )
+      n_par <- length(x_num)
+      penalty <- abs(as.numeric(cache$neg_log_lik)[1L])
+      if (!is.finite(penalty)) {
+        penalty <- 0
+      }
+      return(list(
+        neg_log_lik = penalty + 1e6,
+        d_neg_log_lik = rep(0, n_par),
+        inner_opt = list(solution = cache$gamma)
+      ))
+    }
+    stop(err_msg, call. = FALSE)
   }
   warn_if_inner_status(result)
   if (isTRUE(config$verbose)) {
@@ -337,6 +377,9 @@ warn_if_inner_status <- function(result) {
 #'
 #' When \code{deriv=FALSE}, the return value mirrors \code{\link{inner_opt}()}
 #' with \code{inner_opt}, top-level \code{gradient}, and \code{hessian}.
+#' Whenever \code{hessian$chol_inner} is returned, \code{hessian} also contains
+#' \code{half_H_inv} (\eqn{H^{-1/2}}) and \code{H_inv} (\eqn{H^{-1}}) for the
+#' inner Hessian, computed in R when the backend did not supply them.
 #' When \code{deriv=TRUE}, the profile gradient is assembled in C++ inside
 #' \code{inner_opt}; the same list is augmented with \code{deriv} and
 #' profile-derivative pieces in \code{gradient$outer}.
@@ -425,6 +468,7 @@ log_lik_laplace <- function(
   )
   warn_if_inner_status(result_inner)
   result <- restructure_laplace_result(result_inner, control_inner = control)
+  result$hessian <- add_hessian_inverses(result$hessian)
 
   if (!deriv) {
     return(result)
@@ -473,6 +517,27 @@ restructure_laplace_result <- function(result_inner, control_inner = NULL) {
   )
   out$hessian <- result_inner$hessian
   out
+}
+
+#' @noRd
+add_hessian_inverses <- function(hessian) {
+  if (!is.list(hessian) || is.null(hessian$chol_inner) ||
+    !is.finite(c(hessian$half_log_det, NA_real_)[1L])) {
+    return(hessian)
+  }
+  if (is.null(hessian$half_H_inv)) {
+    hessian$half_H_inv <- methods::as(
+      half_H_inv_from_ldl(as_ldl_list(hessian$chol_inner)),
+      "CsparseMatrix"
+    )
+  }
+  if (is.null(hessian$H_inv)) {
+    hessian$H_inv <- Matrix::forceSymmetric(
+      Matrix::tcrossprod(hessian$half_H_inv),
+      uplo = "U"
+    )
+  }
+  hessian
 }
 
 log_lik_deriv <- function(

@@ -1,8 +1,8 @@
 Package: adlaplace
 Type: Package
 Title: Laplace Approximations Using Automatic Differentiation
-Version: 0.7.5
-Date: 2026-10-14
+Version: 0.8.0
+Date: 2026-12-11
 Authors@R: person(given="Patrick", family="Brown", email="patrick.borgnine@gmail.com", role=c("aut","cre","cph"))
 Maintainer: Patrick Brown <patrick.borgnine@gmail.com>
 Description: Computes Laplace-approximate maximum likelihood for hierarchical
@@ -18,6 +18,8 @@ Description: Computes Laplace-approximate maximum likelihood for hierarchical
     approach follows Kristensen, Nielsen, Berg, Skaug, and Bell (2016)
     <doi:10.18637/jss.v070.i05>.
 License: GPL (>= 2)
+URL: https://github.com/eborgnine/adlaplace
+BugReports: https://github.com/eborgnine/adlaplace/issues
 Depends: R (>= 3.5.0)
 Imports: Matrix (>= 1.2.18), Rcpp (>= 1.0.3), methods, stats, graphics,
         RCppAD (>= 1.20260000.0-2)
@@ -33,16 +35,17 @@ SystemRequirements: OpenMP
 NeedsCompilation: yes
 Collate: 'RcppExports.R' 'classes.R' 'density_data.R' 'ad_pack_ptr.R'
         'ad_pack.R' 'aghq_ff.R' 'obs_groups.R' 'model_data.R'
-        'log_lik.R' 'fit.R' 'grad_obs_units.R' 'amip.R' 'deriv_scan.R'
-        'dirichlet_multinom.R' 'effects.R' 'families.R' 'sim_fit.R'
-        'fit_methods.R' 'fixed_terms.R' 'format_parameters.R'
-        'germany-data.R' 'hessian_map.R' 'iid.R' 'iwp.R'
-        'london-data.R' 'mvn_utils.R' 'prepare_model_rows.R' 'prior.R'
-        'psd.R' 'replace_vars.R' 'rpoly.R' 'sim_iid.R'
-        'takahashi_davis.R' 'term_data_setup.R' 'zzz.R'
+        'log_lik.R' 'fit.R' 'grad_obs_units.R' 'amip.R' 'biv_iid.R'
+        'deriv_scan.R' 'dirichlet_multinom.R' 'effects.R' 'families.R'
+        'sim_fit.R' 'fit_methods.R' 'fixed_terms.R'
+        'format_parameters.R' 'germany-data.R' 'group_helpers.R'
+        'hessian_map.R' 'iid.R' 'iwp.R' 'london-data.R' 'mvn_utils.R'
+        'prepare_model_rows.R' 'prior.R' 'psd.R' 'replace_vars.R'
+        'rpoly.R' 'sim_iid.R' 'sinusoids.R' 'takahashi_davis.R'
+        'term_data_setup.R' 'zzz.R'
 LazyData: true
-Config/roxygen2/version: 8.1.0
-Packaged: 2026-10-26 12:52:15 UTC; patrick
+Config/roxygen2/version: 8.1.2
+Packaged: 2026-12-11 13:50:09 UTC; patrick
 Author: Patrick Brown [aut, cre, cph]
 Repository: CRAN
-Date/Publication: 2026-10-26 19:30:10 UTC
+Date/Publication: 2026-12-11 16:32:06 UTC

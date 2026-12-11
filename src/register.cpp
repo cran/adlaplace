@@ -8,6 +8,7 @@
 #define ADLAPLACE_MATH_LOG_ERFC_DEFINE
 #include "adlaplace/atomics.hpp"
 #include "adlaplace/quadform_atomic.hpp"
+#include "adlaplace/dirmult_atomic.hpp"
 
 #include "adlaplace/register_impl.hpp"
 
@@ -19,6 +20,7 @@ static LogDensObsFn resolve_obs_density(const std::string& name) {
   if (name == "gaussian_obs") return gaussian_obs;
   if (name == "binomial_obs") return binomial_obs;
   if (name == "dirichlet_multinomial") return dirichlet_multinomial;
+  if (name == "gamma_obs") return gamma_obs;
   Rcpp::stop("unknown observation density: %s", name.c_str());
 }
 
@@ -27,6 +29,7 @@ static LogDensSingleDataFn resolve_extra_density(const std::string& name) {
   if (name == "gaussian_extra") return gaussian_extra;
   if (name == "dirichlet_multinomial_extra") return dirichlet_multinomial_extra;
   if (name == "exp_prior") return exp_prior;
+  if (name == "gamma_extra") return gamma_extra;
   Rcpp::stop("unknown parameters density: %s", name.c_str());
 }
 
@@ -40,6 +43,8 @@ void adlaplace_init_atomics() {
   adlaplace_init_lgamma_atomic();
   adlaplace_init_log_erfc_atomic();
   adlaplace::quadform::init_quadform_atomic();
+  adlaplace::dirmult::init_dirmult_obs_atomic();
+  adlaplace::dirmult::init_dirmult_extra_atomic();
 }
 
 static ad_shard* first_shard(ad_pack* groups) {

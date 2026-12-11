@@ -127,6 +127,39 @@ test_that("phi_gamma / influence_scores / ad_pack_drop work on ELGM toy", {
   )
   expect_true(is.numeric(io_drop$inner_opt$solution))
   expect_length(io_drop$inner_opt$solution, length(inf$gamma_hat))
+
+  # A swallowed outer-optim failure used to leave gamma empty and no
+  # chol_inner, so sim_random/rmvnldl died later with a misleading message.
+  # The fit and a refit on the reduced data must both be usable draws.
+  expect_true(is.null(fit$details$error) || !nzchar(fit$details$error))
+  expect_gt(length(fit$gamma), 0L)
+  draws <- rmvnldl(n = 4L, fit = fit)
+  expect_equal(dim(draws), c(4L, length(fit$gamma)))
+  expect_true(all(is.finite(draws)))
+
+  elgm <- fit$model_data$term_data$elgm_matrix
+  in_drop <- Matrix::rowSums(elgm[, drop_idx, drop = FALSE]) > 0
+  data_drop <- data[!in_drop, , drop = FALSE]
+  expect_lt(nrow(data_drop), nrow(data))
+  # Dropping strata in this toy leaves many singleton strata, which warns.
+  fit_drop <- suppressWarnings(adlaplace(
+    formula,
+    data = data_drop,
+    start = as.numeric(fit$par_info$mle_internal),
+    config = list(
+      num_threads = 1L,
+      num_shards = 4L,
+      gamma = fit$gamma
+    ),
+    control = list(maxit = 40L, trace = 0),
+    verbose = FALSE,
+    hessian = FALSE
+  ))
+  expect_true(is.null(fit_drop$details$error) || !nzchar(fit_drop$details$error))
+  expect_gt(length(fit_drop$gamma), 0L)
+  draws_drop <- rmvnldl(n = 2L, fit = fit_drop)
+  expect_equal(dim(draws_drop), c(2L, length(fit_drop$gamma)))
+  expect_true(all(is.finite(draws_drop)))
 })
 
 test_that("phi_gamma and influence_scores work on binomial without ELGM", {
