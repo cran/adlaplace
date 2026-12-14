@@ -2,6 +2,7 @@
 #define ADLAPLACE_TRUSTOPTIM_HPP
 
 #include<Rcpp.h>
+#include <cmath>
 #include <cstddef>
 #include <mutex>
 #include <stdexcept>
@@ -117,6 +118,15 @@ struct AD_Func_Opt {
   std::vector<double> parameters;
   std::vector<double> hess_upper_accum;
 
+  // One-shot guard for trustOptim's Trust_CG_Base constructor: that code
+  // formats log10(|gradient|) into an int before checking finiteness, which
+  // is undefined behavior under UBSAN when the start gradient is non-finite.
+  // Arm immediately before constructing Trust_CG_Sparse; consume on the next
+  // get_fdf (the constructor's first evaluation). Later get_fdf/get_df calls
+  // during the trust loop are left alone so FAILEDCG handling still works.
+  bool trust_start_check_ = false;
+  double trust_start_scale_ = 1.0;
+
   AD_Func_Opt(
       ad_pack &ag, const std::vector<double> &params_init, bool innerIn = true,
       int num_threads_in = 1,
@@ -129,6 +139,41 @@ struct AD_Func_Opt {
   int get_nnz() const { return static_cast<int>(Htemplate.nonZeros()); }
   bool openmp_enabled() const { return num_threads > 1; }
   int openmp_threads() const { return num_threads; }
+
+  void arm_trust_start_check(double function_scale_factor) {
+    trust_start_check_ = true;
+    trust_start_scale_ = function_scale_factor;
+  }
+
+  // Reject a start that would overflow trustOptim's print-width cast after it
+  // applies function.scale.factor. Leave f/g unscaled for the solver.
+  template <class DerivedG>
+  void maybe_reject_trust_start(double f,
+                                const Eigen::MatrixBase<DerivedG> &g) {
+    if (!trust_start_check_) {
+      return;
+    }
+    trust_start_check_ = false;
+    const double scale = trust_start_scale_;
+    const double f_scaled = f * scale;
+    // Match Trust_CG_Base: gk *= scale; nrm_gk = gk.norm().
+    // Walk components so a single overflowing product is caught the same way.
+    double sumsq = 0.0;
+    bool grad_ok = true;
+    const Eigen::Index n = g.size();
+    for (Eigen::Index i = 0; i < n; ++i) {
+      const double gi = g[i] * scale;
+      if (!std::isfinite(gi)) {
+        grad_ok = false;
+        break;
+      }
+      sumsq += gi * gi;
+    }
+    const double nrm_scaled = std::sqrt(sumsq);
+    if (!std::isfinite(f_scaled) || !grad_ok || !std::isfinite(nrm_scaled)) {
+      Rcpp::stop("Function value at starting point is not finite.");
+    }
+  }
 
   template <class DerivedX>
   void get_f(const Eigen::MatrixBase<DerivedX> &x, double &f) {
@@ -286,6 +331,7 @@ struct AD_Func_Opt {
     for (size_t k = 0; k < ncopy; ++k) {
       gout[static_cast<Eigen::Index>(k)] = grad_full[var_offset + k];
     }
+    maybe_reject_trust_start(f, gout);
   }
 
   template <class DerivedX, class DerivedG>

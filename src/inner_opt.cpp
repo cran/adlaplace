@@ -263,6 +263,9 @@ InnerOptResult inner_opt(const std::vector<double> &parameters,
     CppadParallelScope parallel_scope(static_cast<std::size_t>(num_threads),
                                       verbose, &backend);
 
+    // Arm before construction so the constructor's get_fdf rejects a start
+    // that would NaN-cast in trustOptim's print-width setup (CG-base.h:261).
+    funObj.arm_trust_start_check(control.function_scale_factor);
     Trust_CG_Sparse<Tvec, AD_Func_Opt, THess, TPreLLt> opt(
         funObj, gamma_start, control.rad, control.min_rad, control.tol,
         control.prec, control.report_freq, control.report_level,
@@ -291,6 +294,7 @@ InnerOptResult inner_opt(const std::vector<double> &parameters,
       }
 
       gamma_start = gamma_start.cwiseMax(-clamp).cwiseMin(clamp);
+      funObj.arm_trust_start_check(control.function_scale_factor);
       Trust_CG_Sparse<Tvec, AD_Func_Opt, THess, TPreLLt> opt_retry(
           funObj, gamma_start, control.rad, control.min_rad, control.tol,
           control.prec, control.report_freq, control.report_level,

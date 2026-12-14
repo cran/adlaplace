@@ -137,3 +137,50 @@ test_that("fun_obj_fdfh matches direct eval (multi-thread, inner=FALSE)", {
   m <- build_fun_obj_test_model(num_threads = 2L)
   expect_fun_obj_parity(m, inner = FALSE)
 })
+
+test_that("inner_opt rejects a scaled start that would overflow trustOptim", {
+  m <- build_fun_obj_test_model(num_threads = 1L)
+  fo <- adlaplace::fun_obj_fdfh(
+    m$ad_pack,
+    m$parameters,
+    m$gamma,
+    inner = TRUE
+  )
+  expect_true(is.finite(fo$f))
+  expect_gt(abs(fo$f), 0)
+  # trustOptim requires a finite function.scale.factor, then scales f/g before
+  # formatting print widths. Choose a finite scale that overflows f*scale
+  # (and typically ||g||*scale) so CG-base.h would NaN/Inf-cast without our guard.
+  scale <- (.Machine$double.xmax / abs(fo$f)) * 1.1
+  expect_true(is.finite(scale))
+  expect_false(is.finite(abs(fo$f) * scale))
+
+  expect_error(
+    adlaplace::inner_opt(
+      parameters = m$parameters,
+      gamma = m$gamma,
+      ad_pack = m$ad_pack,
+      control = list(
+        report.level = 0,
+        report.freq = 0,
+        function.scale.factor = scale
+      ),
+      deriv = FALSE,
+      return_hessians = FALSE,
+      verbose = FALSE
+    ),
+    "Function value at starting point is not finite"
+  )
+
+  ok <- adlaplace::inner_opt(
+    parameters = m$parameters,
+    gamma = m$gamma,
+    ad_pack = m$ad_pack,
+    control = list(report.level = 0, report.freq = 0, maxit = 20L),
+    deriv = FALSE,
+    return_hessians = FALSE,
+    verbose = FALSE
+  )
+  expect_identical(ok$inner_opt$status, "Success")
+  expect_true(is.finite(ok$neg_log_lik))
+})

@@ -1,8 +1,8 @@
 Package: adlaplace
 Type: Package
 Title: Laplace Approximations Using Automatic Differentiation
-Version: 0.8.0
-Date: 2026-12-11
+Version: 0.8.1
+Date: 2026-12-12
 Authors@R: person(given="Patrick", family="Brown", email="patrick.borgnine@gmail.com", role=c("aut","cre","cph"))
 Maintainer: Patrick Brown <patrick.borgnine@gmail.com>
 Description: Computes Laplace-approximate maximum likelihood for hierarchical
@@ -45,7 +45,7 @@ Collate: 'RcppExports.R' 'classes.R' 'density_data.R' 'ad_pack_ptr.R'
         'term_data_setup.R' 'zzz.R'
 LazyData: true
 Config/roxygen2/version: 8.1.2
-Packaged: 2026-12-11 13:50:09 UTC; patrick
+Packaged: 2026-12-12 17:19:36 UTC; patrick
 Author: Patrick Brown [aut, cre, cph]
 Repository: CRAN
-Date/Publication: 2026-12-11 16:32:06 UTC
+Date/Publication: 2026-12-14 08:50:26 UTC
